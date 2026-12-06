@@ -62,7 +62,8 @@ flowchart LR
 | **Zero-Wait Cold Start (5.47 MB Pre-Baked Index)** | All 820 pages are pre-parsed into `data/corpus_v1.json` (3.65 MB) and embedded into `data/embeddings_v1.npz` (1.82 MB, 669 × 768 normalized vectors). Production boots in `<0.5s` with **zero re-uploading or re-embedding**. |
 | **Multi-Document Persistent RAG** | `FortiGate 7.6(1).pdf` is locked as the permanent Primary Source of Truth (`HTTP 403` deletion protection). Users can upload extra `.pdf`, `.md`, `.txt`, or FortiGate `.conf` files (`POST /api/documents/upload`), toggle them per query, and delete them cleanly. |
 | **Bilingual Arabic + English Hybrid Search** | Repairs Word-to-PDF Arabic glyph splits (`الترافيك`, `الإنترنت`, `اللي`), stems Arabic prefixes (`ال`), preserves FortiOS CLI syntax (`SD-WAN`, `IPSec`, `FSSO`, `FIB`), and fuses **BM25Okapi** + **`gemini-embedding-001`** via **Reciprocal Rank Fusion (RRF)**. |
-| **Multi-LLM Factory with Automatic Failover** | `backend/llm_factory.py` orchestrates **Google Gemini** (`gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.5-flash`), **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** (`/v1` 87-provider router), **Groq**, **OpenRouter**, **Cerebras**, and any custom OpenAI-compatible `/v1` endpoint with automatic per-route cooldown recovery on `429`/`503`/`404`. |
+| **Multi-LLM Factory + Personal BYOK Keys** | `backend/llm_factory.py` orchestrates **Google Gemini** (`gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.5-flash`), **[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)** (`/v1` 87-provider router), **Groq**, **OpenRouter**, **Cerebras**, and custom `/v1` endpoints with automatic cooldown failover. Visitors can also add their own **browser-only BYOK keys** alongside server `.env` keys without overwriting shared config. |
+| **Custom System Prompts & Saved Chat History** | Per-user **System Prompt & Answer Format** modal with 6 one-click presets (*Executive Bullets*, *CLI & GUI First*, *NSE4 Exam Study*, *Strict JSON*, *Arabic Tutor*, *Default*) plus append or full-override editing. ChatGPT-style **Saved Chats** sidebar tab persists multiple conversations in `localStorage` with instant search, inline rename, delete, and PDF page restoration. |
 | **Strict Grounding & Live Page Inspector** | Low-temperature (`0.15`) strict grounding prompt refuses off-book hallucinations, matches the user's question language (**Arabic** or **English**), emits clickable `[p. N]` badges, and renders high-DPI PNG snapshots of cited FortiGate GUI screenshots & topology diagrams on demand. |
 | **Accessible UI & Lighthouse CWV Gate** | WCAG 2.2 AA contrast tokens, `dir="auto"` bilingual prose with `unicode-bidi: isolate` CLI/citation chips, collapsible **Chapters & Sections (20)** dropdown keeping **Entire FortiOS 7.6 Book** pinned, plus a portable **Lighthouse CI** gate (`frontend/lighthouserc.cjs`). |
 
@@ -164,6 +165,8 @@ For live PNG page previews of the 61 MB PDF in production, use either:
 | `POST` | `/api/documents/upload` | Upload & incrementally embed `.pdf`, `.txt`, `.md`, `.conf`, `.log` |
 | `DELETE` | `/api/documents/{id}` | Remove an extra uploaded document (`403` on primary book) |
 | `GET` | `/api/providers` | Secret-free LLM Factory status, routes, and cooldown health |
-| `POST` | `/api/providers/configure` | Update provider keys/endpoints at runtime |
-| `POST` | `/api/chat/stream` | SSE streaming grounded RAG response with auto-failover & citations |
+| `POST` | `/api/providers/configure` | Update server `.env` provider keys/endpoints at runtime |
+| `POST` | `/api/providers/test` | Verify a user-supplied BYOK API key without persisting it on server |
+| `GET` | `/api/prompt/default` | Retrieve base Source-of-Truth system prompt for inspection or editing |
+| `POST` | `/api/chat/stream` | SSE streaming grounded RAG response with BYOK/env failover, custom prompt & citations |
 | `GET` | `/api/pages/{n}/image` | Render cached high-DPI PNG snapshot of PDF page `n` |
