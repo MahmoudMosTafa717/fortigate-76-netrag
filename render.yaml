@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: fortigate-76-netrag
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_CHAT_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: CEREBRAS_API_KEY
+        sync: false
+      - key: FREELMAPI_BASE_URL
+        sync: false
+      - key: FREELMAPI_API_KEY
+        sync: false
+      - key: SOURCE_PDF_URL
+        sync: false

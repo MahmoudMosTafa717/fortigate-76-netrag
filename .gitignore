@@ -1,0 +1,22 @@
+# Environments & secrets (NEVER commit API keys!)
+.env
+.env.local
+.env.*.local
+
+# Python artifacts
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node & build caches
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+.lighthouseci/
+
+# Runtime caches & dynamic user uploads (keep pre-baked corpus_v1.json & embeddings_v1.npz in Git!)
+data/page_cache/
+data/uploads/
+data/extra_docs.json
+data/extra_embeddings.npz
