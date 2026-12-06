@@ -16,7 +16,7 @@ from .config import (
 )
 from .llm_factory import llm_factory
 from .pdf_ingestor import render_page_png
-from .rag_engine import PRIMARY_DOC_ID, rag_engine
+from .rag_engine import PRIMARY_DOC_ID, SYSTEM_INSTRUCTION, rag_engine
 
 
 @asynccontextmanager
@@ -64,6 +64,27 @@ class ProviderConfigRequest(BaseModel):
     custom_llm_model: Optional[str] = None
 
 
+class UserProvidersPayload(BaseModel):
+    gemini_api_key: Optional[str] = None
+    gemini_model: Optional[str] = None
+    groq_api_key: Optional[str] = None
+    groq_model: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    openrouter_model: Optional[str] = None
+    cerebras_api_key: Optional[str] = None
+    cerebras_model: Optional[str] = None
+    custom_base_url: Optional[str] = None
+    custom_api_key: Optional[str] = None
+    custom_model: Optional[str] = None
+
+
+class TestProviderKeyRequest(BaseModel):
+    provider: str = Field(..., min_length=2)
+    api_key: str = Field(default="")
+    model: str = Field(default="")
+    base_url: str = Field(default="")
+
+
 class ChatTurn(BaseModel):
     role: str
     content: str
@@ -75,6 +96,9 @@ class ChatRequest(BaseModel):
     chapter_id: Optional[int] = None
     doc_ids: Optional[List[str]] = None
     model_route: Optional[str] = "auto"
+    custom_system_prompt: Optional[str] = Field(default=None, max_length=4000)
+    replace_system_prompt: bool = False
+    user_providers: Optional[UserProvidersPayload] = None
     top_k: int = Field(default=8, ge=3, le=14)
 
 
@@ -287,11 +311,34 @@ def search_passages(
     return {"query": q, "retrieval_mode": mode, "results": results}
 
 
+@app.get("/api/prompt/default")
+def get_default_system_prompt():
+    return {"system_prompt": SYSTEM_INSTRUCTION}
+
+
+@app.post("/api/providers/test")
+def test_provider_key(payload: TestProviderKeyRequest):
+    try:
+        return llm_factory.test_single_route(
+            provider=payload.provider,
+            api_key=payload.api_key,
+            model=payload.model,
+            base_url=payload.base_url,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:220])
+
+
 @app.post("/api/chat/stream")
 def chat_stream(req: ChatRequest):
     history_dicts: List[Dict[str, str]] = [
         {"role": m.role, "content": m.content} for m in req.history
     ]
+    user_prov_dict = (
+        req.user_providers.model_dump(exclude_none=True)
+        if req.user_providers is not None
+        else None
+    )
     return StreamingResponse(
         rag_engine.stream_chat(
             question=req.question,
@@ -299,6 +346,9 @@ def chat_stream(req: ChatRequest):
             chapter_id=req.chapter_id,
             doc_ids=req.doc_ids,
             model_route=req.model_route or "auto",
+            custom_system_prompt=req.custom_system_prompt,
+            replace_system_prompt=req.replace_system_prompt,
+            user_providers=user_prov_dict,
             top_k=req.top_k,
         ),
         media_type="text/event-stream",

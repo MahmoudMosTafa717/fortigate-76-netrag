@@ -118,6 +118,26 @@ export interface ModelMeta {
   failover_chain: string[];
 }
 
+export interface UserProvidersConfig {
+  gemini_api_key?: string;
+  gemini_model?: string;
+  groq_api_key?: string;
+  groq_model?: string;
+  openrouter_api_key?: string;
+  openrouter_model?: string;
+  cerebras_api_key?: string;
+  cerebras_model?: string;
+  custom_base_url?: string;
+  custom_api_key?: string;
+  custom_model?: string;
+}
+
+export interface CustomPromptConfig {
+  prompt: string;
+  replaceDefault: boolean;
+  presetName: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -127,4 +147,14 @@ export interface ChatMessage {
   modelMeta?: ModelMeta;
   isStreaming?: boolean;
   error?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  chapterId: number | null;
+  lastPage: number;
+  messages: ChatMessage[];
 }

@@ -285,3 +285,39 @@ export const Search: React.FC<IconProps> = (p) => (
   </BaseIcon>
 );
 
+export const Sliders: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <line x1="4" x2="4" y1="21" y2="14" />
+    <line x1="4" x2="4" y1="10" y2="3" />
+    <line x1="12" x2="12" y1="21" y2="12" />
+    <line x1="12" x2="12" y1="8" y2="3" />
+    <line x1="20" x2="20" y1="21" y2="16" />
+    <line x1="20" x2="20" y1="12" y2="3" />
+    <line x1="2" x2="6" y1="14" y2="14" />
+    <line x1="10" x2="14" y1="8" y2="8" />
+    <line x1="18" x2="22" y1="16" y2="16" />
+  </BaseIcon>
+);
+
+export const MessageSquare: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+  </BaseIcon>
+);
+
+export const Plus: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <line x1="12" x2="12" y1="5" y2="19" />
+    <line x1="5" x2="19" y1="12" y2="12" />
+  </BaseIcon>
+);
+
+export const Edit3: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </BaseIcon>
+);
+
+
+

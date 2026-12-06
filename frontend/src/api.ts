@@ -5,6 +5,7 @@ import {
   PageDetail,
   SourceChunk,
   SystemStatus,
+  UserProvidersConfig,
 } from './types';
 
 export async function fetchStatus(): Promise<SystemStatus> {
@@ -83,6 +84,31 @@ export async function configureProviders(
   return res.json();
 }
 
+export async function fetchDefaultSystemPrompt(): Promise<string> {
+  const res = await fetch('/api/prompt/default');
+  if (!res.ok) throw new Error('Failed to load default system prompt');
+  const data = await res.json();
+  return data.system_prompt || '';
+}
+
+export async function testProviderKey(payload: {
+  provider: string;
+  api_key: string;
+  model?: string;
+  base_url?: string;
+}): Promise<{ ok: boolean; provider: string; message: string }> {
+  const res = await fetch('/api/providers/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Key test failed' }));
+    throw new Error(err.detail || 'Key test failed');
+  }
+  return res.json();
+}
+
 export async function startIndexing(): Promise<SystemStatus> {
   const res = await fetch('/api/index/start', { method: 'POST' });
   if (!res.ok) throw new Error('Failed to start indexing');
@@ -104,6 +130,9 @@ export async function streamChatAnswer(
     chapter_id: number | null;
     doc_ids?: string[];
     model_route?: string;
+    custom_system_prompt?: string;
+    replace_system_prompt?: boolean;
+    user_providers?: UserProvidersConfig;
   },
   callbacks: StreamCallbacks,
   signal?: AbortSignal

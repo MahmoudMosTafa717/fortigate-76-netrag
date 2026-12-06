@@ -102,3 +102,41 @@ def test_api_endpoints_and_document_lifecycle():
     rem = client.delete(f"/api/documents/{uploaded_id}")
     assert rem.status_code == 200
     assert all(d["id"] != uploaded_id for d in rem.json()["documents"])
+
+
+def test_user_byok_merges_with_server_env_and_custom_system_prompt(monkeypatch):
+    factory = LLMFactory()
+    server_route = ProviderRoute(
+        id="server_env_gemini",
+        provider="gemini",
+        label="Server Env Gemini",
+        model="gemini-3.8-flash",
+        kind="gemini",
+        api_key="server-key",
+        priority=1,
+    )
+    monkeypatch.setattr(factory, "get_all_routes", lambda: [server_route])
+
+    # User adds a personal Groq key besides server .env key
+    chain = factory._build_candidate_chain(
+        preferred_route_id="auto",
+        user_providers={"groq_api_key": "gsk_user_personal"},
+    )
+    route_ids = [r.id for r in chain]
+    assert route_ids[0] == "byok:groq"
+    assert "server_env_gemini" in route_ids
+
+    # Custom system prompt append mode preserves strict grounding rules
+    appended = rag_engine._compose_system_instruction("Respond as a 3-bullet summary.", False)
+    assert "NON-NEGOTIABLE GROUNDING RULES" in appended
+    assert "Respond as a 3-bullet summary." in appended
+
+    # Full override mode replaces completely
+    replaced = rag_engine._compose_system_instruction("Only output valid JSON.", True)
+    assert replaced == "Only output valid JSON."
+
+    client = TestClient(app)
+    resp = client.get("/api/prompt/default")
+    assert resp.status_code == 200
+    assert "NON-NEGOTIABLE GROUNDING RULES" in resp.json()["system_prompt"]
+

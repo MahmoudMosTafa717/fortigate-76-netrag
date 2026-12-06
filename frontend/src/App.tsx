@@ -25,6 +25,10 @@ import {
   Cpu,
   Copy,
   Search,
+  Sliders,
+  MessageSquare,
+  Plus,
+  Edit3,
 } from './icons';
 import {
   deleteRagDocument,
@@ -37,13 +41,49 @@ import {
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { detectTextDir, MarkdownWithCitations } from './components/MarkdownWithCitations';
 import { PageInspector } from './components/PageInspector';
+import { PromptModal } from './components/PromptModal';
 import {
   Chapter,
   ChatMessage,
+  ChatSession,
+  CustomPromptConfig,
   DocumentItem,
   SourceChunk,
   SystemStatus,
+  UserProvidersConfig,
 } from './types';
+
+const LS_BYOK_KEY = 'netrag_user_byok_v1';
+const LS_PROMPT_KEY = 'netrag_custom_prompt_v1';
+const LS_SESSIONS_KEY = 'netrag_chat_sessions_v1';
+
+function loadStoredJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return (Array.isArray(parsed) ? parsed : fallback) as T;
+    }
+    return { ...fallback, ...parsed };
+  } catch {
+    return fallback;
+  }
+}
+
+function makeChatTitle(firstQuestion: string): string {
+  const cleaned = firstQuestion.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 52 ? `${cleaned.slice(0, 52)}…` : cleaned || 'Untitled Chat';
+}
+
+function formatRelativeTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  const d = new Date(ts);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
 
 const CURATED_PROMPTS = [
   {
@@ -80,8 +120,19 @@ export const App: React.FC = () => {
   const [chapterSearch, setChapterSearch] = useState<string>('');
   const [selectedChapterId, setSelectedChapterId] = useState<number | null>(null);
 
-  // LLM Factory model route selection
+  // LLM Factory model route selection + User BYOK keys + Custom System Prompt
   const [selectedModelRoute, setSelectedModelRoute] = useState<string>('auto');
+  const [userProviders, setUserProviders] = useState<UserProvidersConfig>(() =>
+    loadStoredJson<UserProvidersConfig>(LS_BYOK_KEY, {})
+  );
+  const [customPrompt, setCustomPrompt] = useState<CustomPromptConfig>(() =>
+    loadStoredJson<CustomPromptConfig>(LS_PROMPT_KEY, {
+      prompt: '',
+      replaceDefault: false,
+      presetName: 'default',
+    })
+  );
+  const [promptModalOpen, setPromptModalOpen] = useState<boolean>(false);
 
   const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(
     () => typeof window === 'undefined' || window.innerWidth >= 1100
@@ -91,6 +142,19 @@ export const App: React.FC = () => {
   );
   const [activePage, setActivePage] = useState<number>(4);
   const [activeSources, setActiveSources] = useState<SourceChunk[]>([]);
+
+  // Left Rail tab: 'chats' (ChatGPT-style saved history) | 'knowledge' (Book Scope + Chapters Dropdown + Docs)
+  const [railTab, setRailTab] = useState<'chats' | 'knowledge'>('knowledge');
+  const [sessions, setSessions] = useState<ChatSession[]>(() =>
+    loadStoredJson<ChatSession[]>(LS_SESSIONS_KEY, []).map((s) => ({
+      ...s,
+      messages: (s.messages || []).map((m) => ({ ...m, isStreaming: false })),
+    }))
+  );
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [chatSearch, setChatSearch] = useState<string>('');
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState<string>('');
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [expandedExcerpts, setExpandedExcerpts] = useState<Record<string, boolean>>({});
@@ -140,6 +204,53 @@ export const App: React.FC = () => {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // Persist sessions array to localStorage whenever updated
+  useEffect(() => {
+    try {
+      const compact = sessions.slice(0, 50).map((s) => ({
+        ...s,
+        messages: s.messages.map((m) => ({ ...m, isStreaming: false })),
+      }));
+      window.localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [sessions]);
+
+  // Keep active session synchronized as messages, activePage, or chapter scope evolve
+  useEffect(() => {
+    if (!activeSessionId || messages.length === 0) return;
+    setSessions((prev) => {
+      const exists = prev.some((s) => s.id === activeSessionId);
+      const firstUserMsg = messages.find((m) => m.role === 'user')?.content || 'New Chat';
+      if (!exists) {
+        const created: ChatSession = {
+          id: activeSessionId,
+          title: makeChatTitle(firstUserMsg),
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          chapterId: selectedChapterId,
+          lastPage: activePage,
+          messages,
+        };
+        return [created, ...prev];
+      }
+      return prev
+        .map((s) =>
+          s.id === activeSessionId
+            ? {
+                ...s,
+                updatedAt: Date.now(),
+                chapterId: selectedChapterId,
+                lastPage: activePage,
+                messages,
+              }
+            : s
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    });
+  }, [messages, activeSessionId, activePage, selectedChapterId]);
 
   const handleSelectPage = (p: number) => {
     setActivePage(p);
@@ -199,10 +310,41 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSaveUserProviders = (next: UserProvidersConfig) => {
+    setUserProviders(next);
+    try {
+      window.localStorage.setItem(LS_BYOK_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+    showToast('success', 'Personal BYOK API keys updated for this browser.');
+  };
+
+  const handleSaveCustomPrompt = (next: CustomPromptConfig) => {
+    setCustomPrompt(next);
+    try {
+      window.localStorage.setItem(LS_PROMPT_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+    showToast(
+      'success',
+      next.prompt
+        ? `Custom answer format active (${next.presetName}).`
+        : 'System prompt reset to default.'
+    );
+  };
+
   const handleSend = async (customQuestion?: string) => {
     const q = (customQuestion ?? input).trim();
     if (!q || isStreaming) return;
     if (!customQuestion) setInput('');
+
+    // Ensure a saved session ID exists for this conversation
+    const sessionId = activeSessionId || `chat_${Date.now()}`;
+    if (!activeSessionId) {
+      setActiveSessionId(sessionId);
+    }
 
     const userMsg: ChatMessage = {
       id: `u_${Date.now()}`,
@@ -235,6 +377,9 @@ export const App: React.FC = () => {
           chapter_id: selectedChapterId,
           doc_ids: activeDocIds,
           model_route: selectedModelRoute,
+          custom_system_prompt: customPrompt.prompt || undefined,
+          replace_system_prompt: customPrompt.replaceDefault,
+          user_providers: userProviders,
         },
         {
           onSources: (srcs, mode) => {
@@ -305,10 +450,51 @@ export const App: React.FC = () => {
     setIsStreaming(false);
   };
 
-  const handleResetChat = () => {
+  const handleNewChat = () => {
     if (isStreaming) handleStop();
+    setActiveSessionId(null);
     setMessages([]);
     setActiveSources([]);
+    setExpandedExcerpts({});
+  };
+
+  const handleLoadSession = (session: ChatSession) => {
+    if (isStreaming) handleStop();
+    setActiveSessionId(session.id);
+    setMessages(session.messages);
+    setSelectedChapterId(session.chapterId ?? null);
+    setActivePage(session.lastPage || 4);
+    const lastWithSources = [...session.messages]
+      .reverse()
+      .find((m) => m.sources && m.sources.length > 0);
+    setActiveSources(lastWithSources?.sources || []);
+    setExpandedExcerpts({});
+  };
+
+  const handleDeleteSession = (sessionId: string) => {
+    setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    if (activeSessionId === sessionId) {
+      setActiveSessionId(null);
+      setMessages([]);
+      setActiveSources([]);
+    }
+    showToast('success', 'Conversation removed from history.');
+  };
+
+  const handleStartRename = (session: ChatSession) => {
+    setRenamingSessionId(session.id);
+    setRenameDraft(session.title);
+  };
+
+  const handleCommitRename = (sessionId: string) => {
+    const trimmed = renameDraft.trim();
+    if (trimmed) {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s))
+      );
+    }
+    setRenamingSessionId(null);
+    setRenameDraft('');
   };
 
   const selectedChapter = chapters.find((c) => c.id === selectedChapterId) || null;
@@ -320,7 +506,42 @@ export const App: React.FC = () => {
       )
     : chapters;
 
-  const configuredRoutes = (status?.providers?.routes || []).filter((r) => r.configured);
+  const configuredServerRoutes = (status?.providers?.routes || []).filter((r) => r.configured);
+  const byokRoutes: { id: string; label: string }[] = [];
+  if (userProviders.gemini_api_key?.trim()) {
+    byokRoutes.push({
+      id: 'byok:gemini',
+      label: `My Key · ${userProviders.gemini_model || 'gemini-3.8-flash'}`,
+    });
+  }
+  if (userProviders.groq_api_key?.trim()) {
+    byokRoutes.push({
+      id: 'byok:groq',
+      label: `My Key · Groq (${userProviders.groq_model || 'llama-3.3-70b'})`,
+    });
+  }
+  if (userProviders.openrouter_api_key?.trim()) {
+    byokRoutes.push({
+      id: 'byok:openrouter',
+      label: `My Key · OpenRouter`,
+    });
+  }
+  if (userProviders.cerebras_api_key?.trim()) {
+    byokRoutes.push({
+      id: 'byok:cerebras',
+      label: `My Key · Cerebras`,
+    });
+  }
+  if (userProviders.custom_base_url?.trim()) {
+    byokRoutes.push({
+      id: 'byok:custom',
+      label: `My Key · Custom (${userProviders.custom_model || 'auto'})`,
+    });
+  }
+
+  const totalActiveRoutes = byokRoutes.length + configuredServerRoutes.length;
+  const hasAnyLlmAvailable = totalActiveRoutes > 0 || Boolean(status?.any_llm_configured);
+  const hasCustomPrompt = Boolean(customPrompt.prompt.trim());
   const inputDir = detectTextDir(input);
 
   return (
@@ -355,7 +576,7 @@ export const App: React.FC = () => {
         </div>
 
         <div className="chrome-actions">
-          {/* Live Multi-LLM Factory Selector */}
+          {/* Live Multi-LLM Factory Selector (Personal BYOK + Server .env Pool) */}
           <div className="model-select-wrap">
             <Cpu size={13} className="model-select-icon" />
             <select
@@ -365,33 +586,58 @@ export const App: React.FC = () => {
               onChange={(e) => setSelectedModelRoute(e.target.value)}
             >
               <option value="auto">
-                Auto Failover ({configuredRoutes.length || 0} active)
+                Auto Failover ({totalActiveRoutes} active)
               </option>
-              {configuredRoutes.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.label}
-                </option>
-              ))}
+              {byokRoutes.length > 0 && (
+                <optgroup label="My Personal Keys (BYOK)">
+                  {byokRoutes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {configuredServerRoutes.length > 0 && (
+                <optgroup label="Server .env Pool">
+                  {configuredServerRoutes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
           <button
             type="button"
+            className={`secondary-btn ${hasCustomPrompt ? 'secondary-btn--accent' : ''}`}
+            onClick={() => setPromptModalOpen(true)}
+            title="Customize system prompt & answer format"
+          >
+            <Sliders size={13} />
+            <span className="hide-sm">
+              {hasCustomPrompt ? 'Prompt ●' : 'Prompt'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             className={`engine-pill ${
-              !status?.any_llm_configured
+              !hasAnyLlmAvailable
                 ? 'engine-pill--warn'
-                : status.index_status === 'indexing'
+                : status?.index_status === 'indexing'
                 ? 'engine-pill--indexing'
                 : 'engine-pill--ready'
             }`}
             onClick={() => setKeyModalOpen(true)}
           >
-            {!status?.any_llm_configured ? (
+            {!hasAnyLlmAvailable ? (
               <>
                 <Cpu size={13} />
-                <span>Setup LLM Factory</span>
+                <span>Add API Key</span>
               </>
-            ) : status.index_status === 'indexing' ? (
+            ) : status?.index_status === 'indexing' ? (
               <>
                 <Loader2 size={13} className="spin" />
                 <span>Indexing {status.progress_pct}%</span>
@@ -399,22 +645,24 @@ export const App: React.FC = () => {
             ) : (
               <>
                 <CheckCircle2 size={13} />
-                <span>LLM Factory</span>
+                <span>
+                  {byokRoutes.length > 0
+                    ? `API Keys (${byokRoutes.length} BYOK)`
+                    : 'API Keys'}
+                </span>
               </>
             )}
           </button>
 
-          {messages.length > 0 && (
-            <button
-              type="button"
-              className="secondary-btn"
-              onClick={handleResetChat}
-              title="Start a new chat session"
-            >
-              <RotateCcw size={13} />
-              <span className="hide-sm">New Chat</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={handleNewChat}
+            title="Start a new chat (current conversation stays saved in Chats tab)"
+          >
+            <Plus size={14} />
+            <span className="hide-sm">New Chat</span>
+          </button>
 
           <button
             type="button"
@@ -453,10 +701,156 @@ export const App: React.FC = () => {
 
       {/* MAIN 3-ZONE WORKBENCH */}
       <div className="workbench-grid">
-        {/* LEFT SPINE: PINNED ENTIRE BOOK + COLLAPSIBLE CHAPTERS DROPDOWN + DOCUMENT UPLOAD LIBRARY */}
+        {/* LEFT SPINE: CHATS HISTORY TAB + KNOWLEDGE SCOPE / CHAPTERS DROPDOWN / DOCS TAB */}
         {leftSidebarOpen && (
-          <nav className="chapter-rail" aria-label="Knowledge Scope and Document Library">
+          <nav className="chapter-rail" aria-label="Chats History and Knowledge Library">
+            <div className="rail-tabs" role="tablist" aria-label="Sidebar view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'chats'}
+                className={`rail-tab-btn ${railTab === 'chats' ? 'rail-tab-btn--active' : ''}`}
+                onClick={() => setRailTab('chats')}
+              >
+                <MessageSquare size={13} />
+                <span>Chats</span>
+                <span className="rail-tab-badge">{sessions.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'knowledge'}
+                className={`rail-tab-btn ${railTab === 'knowledge' ? 'rail-tab-btn--active' : ''}`}
+                onClick={() => setRailTab('knowledge')}
+              >
+                <Layers size={13} />
+                <span>Knowledge</span>
+              </button>
+            </div>
+
             <div className="rail-scroll-body">
+              {railTab === 'chats' ? (
+                <div className="chats-panel">
+                  <button
+                    type="button"
+                    className="new-chat-rail-btn"
+                    onClick={handleNewChat}
+                  >
+                    <Plus size={14} />
+                    <span>New Conversation</span>
+                  </button>
+
+                  {sessions.length > 2 && (
+                    <div className="chapter-search-box" style={{ marginTop: '0.45rem' }}>
+                      <Search size={13} />
+                      <input
+                        type="text"
+                        value={chatSearch}
+                        onChange={(e) => setChatSearch(e.target.value)}
+                        placeholder="Search saved chats..."
+                        aria-label="Search saved chats"
+                      />
+                    </div>
+                  )}
+
+                  <div className="chat-history-list">
+                    {sessions
+                      .filter((s) => {
+                        if (!chatSearch.trim()) return true;
+                        const q = chatSearch.toLowerCase();
+                        return (
+                          s.title.toLowerCase().includes(q) ||
+                          s.messages.some((m) => m.content.toLowerCase().includes(q))
+                        );
+                      })
+                      .map((session) => {
+                        const isActive = session.id === activeSessionId;
+                        const isRenaming = renamingSessionId === session.id;
+                        return (
+                          <div
+                            key={session.id}
+                            className={`chat-session-item ${
+                              isActive ? 'chat-session-item--active' : ''
+                            }`}
+                          >
+                            {isRenaming ? (
+                              <form
+                                className="rename-session-form"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  handleCommitRename(session.id);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  className="rename-session-input"
+                                  value={renameDraft}
+                                  autoFocus
+                                  onChange={(e) => setRenameDraft(e.target.value)}
+                                  onBlur={() => handleCommitRename(session.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      setRenamingSessionId(null);
+                                    }
+                                  }}
+                                />
+                              </form>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="chat-session-select"
+                                  onClick={() => handleLoadSession(session)}
+                                >
+                                  <span
+                                    className="chat-session-title"
+                                    dir={detectTextDir(session.title)}
+                                    title={session.title}
+                                  >
+                                    {session.title}
+                                  </span>
+                                  <span className="chat-session-meta">
+                                    {session.messages.length} msgs ·{' '}
+                                    {formatRelativeTime(session.updatedAt)}
+                                  </span>
+                                </button>
+                                <div className="chat-session-actions">
+                                  <button
+                                    type="button"
+                                    className="session-act-btn"
+                                    onClick={() => handleStartRename(session)}
+                                    aria-label={`Rename ${session.title}`}
+                                    title="Rename chat"
+                                  >
+                                    <Edit3 size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="session-act-btn session-act-btn--danger"
+                                    onClick={() => handleDeleteSession(session.id)}
+                                    aria-label={`Delete ${session.title}`}
+                                    title="Delete chat"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                    {sessions.length === 0 && (
+                      <div className="empty-chats-state">
+                        <MessageSquare size={20} />
+                        <p>Your conversations are automatically saved here.</p>
+                        <span>Ask any question about FortiGate 7.6 to start your first saved chat.</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
               {/* SECTION 1: BOOK SCOPE (Entire Book ALWAYS pinned outside dropdown!) */}
               <div className="rail-group">
                 <div className="rail-section-head">
@@ -646,6 +1040,8 @@ export const App: React.FC = () => {
                   </button>
                 </div>
               </div>
+                </>
+              )}
             </div>
 
             <div className="rail-footer">
@@ -665,13 +1061,13 @@ export const App: React.FC = () => {
 
         {/* CENTER STAGE: BILINGUAL RAG CONVERSATION */}
         <main className="chat-stage">
-          {status && !status.any_llm_configured && (
+          {status && !hasAnyLlmAvailable && (
             <div className="setup-banner">
               <div className="setup-banner-text">
                 <AlertCircle size={16} />
                 <span>
-                  <strong>Connect an LLM Provider:</strong> Add a Gemini, Groq, OpenRouter, or
-                  FreeLLMAPI key in <strong>LLM Factory</strong> to start generating answers.
+                  <strong>Connect an LLM Provider:</strong> Add your personal API key (BYOK) or
+                  configure server keys in <strong>API Keys</strong> to start generating answers.
                 </span>
               </div>
               <button
@@ -680,7 +1076,7 @@ export const App: React.FC = () => {
                 onClick={() => setKeyModalOpen(true)}
               >
                 <Cpu size={13} />
-                <span>Open LLM Factory</span>
+                <span>Add API Key</span>
               </button>
             </div>
           )}
@@ -981,6 +1377,15 @@ export const App: React.FC = () => {
         onClose={() => setKeyModalOpen(false)}
         status={status}
         onStatusUpdate={setStatus}
+        userProviders={userProviders}
+        onSaveUserProviders={handleSaveUserProviders}
+      />
+
+      <PromptModal
+        isOpen={promptModalOpen}
+        onClose={() => setPromptModalOpen(false)}
+        config={customPrompt}
+        onSave={handleSaveCustomPrompt}
       />
     </div>
   );

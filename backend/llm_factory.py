@@ -248,16 +248,140 @@ class LLMFactory:
             },
         }
 
-    def has_any_configured_llm(self) -> bool:
-        return any(self._is_configured(r) for r in self.get_all_routes())
-
-    def _build_candidate_chain(self, preferred_route_id: Optional[str]) -> List[ProviderRoute]:
-        configured = [r for r in self.get_all_routes() if self._is_configured(r)]
-        if not configured:
+    def _build_user_byok_routes(
+        self, user_providers: Optional[Dict[str, Any]]
+    ) -> List[ProviderRoute]:
+        """Build ephemeral per-request routes from user-supplied BYOK API keys (never stored on server)."""
+        if not user_providers:
             return []
 
-        healthy = [r for r in configured if not self._is_in_cooldown(r.id)]
-        cooled = [r for r in configured if self._is_in_cooldown(r.id)]
+        routes: List[ProviderRoute] = []
+
+        u_gemini = (user_providers.get("gemini_api_key") or "").strip()
+        if u_gemini:
+            u_g_model = (user_providers.get("gemini_model") or "gemini-3.8-flash").strip()
+            routes.append(
+                ProviderRoute(
+                    id="byok:gemini",
+                    provider="gemini",
+                    label=f"My Key · {u_g_model}",
+                    model=u_g_model,
+                    kind="gemini",
+                    api_key=u_gemini,
+                    tier="User BYOK",
+                    priority=0,
+                )
+            )
+            if u_g_model != "gemini-3.5-flash-lite":
+                routes.append(
+                    ProviderRoute(
+                        id="byok:gemini-lite",
+                        provider="gemini",
+                        label="My Key · gemini-3.5-flash-lite",
+                        model="gemini-3.5-flash-lite",
+                        kind="gemini",
+                        api_key=u_gemini,
+                        tier="User BYOK Fallback",
+                        priority=0,
+                    )
+                )
+
+        u_groq = (user_providers.get("groq_api_key") or "").strip()
+        if u_groq:
+            u_groq_model = (
+                user_providers.get("groq_model") or "llama-3.3-70b-versatile"
+            ).strip()
+            routes.append(
+                ProviderRoute(
+                    id="byok:groq",
+                    provider="groq",
+                    label=f"My Key · Groq ({u_groq_model})",
+                    model=u_groq_model,
+                    kind="openai_compat",
+                    base_url="https://api.groq.com/openai/v1",
+                    api_key=u_groq,
+                    tier="User BYOK",
+                    priority=0,
+                )
+            )
+
+        u_or = (user_providers.get("openrouter_api_key") or "").strip()
+        if u_or:
+            u_or_model = (
+                user_providers.get("openrouter_model")
+                or "meta-llama/llama-3.3-70b-instruct:free"
+            ).strip()
+            routes.append(
+                ProviderRoute(
+                    id="byok:openrouter",
+                    provider="openrouter",
+                    label=f"My Key · OpenRouter ({u_or_model.split('/')[-1]})",
+                    model=u_or_model,
+                    kind="openai_compat",
+                    base_url="https://openrouter.ai/api/v1",
+                    api_key=u_or,
+                    tier="User BYOK",
+                    priority=0,
+                )
+            )
+
+        u_cer = (user_providers.get("cerebras_api_key") or "").strip()
+        if u_cer:
+            u_cer_model = (user_providers.get("cerebras_model") or "llama-3.3-70b").strip()
+            routes.append(
+                ProviderRoute(
+                    id="byok:cerebras",
+                    provider="cerebras",
+                    label=f"My Key · Cerebras ({u_cer_model})",
+                    model=u_cer_model,
+                    kind="openai_compat",
+                    base_url="https://api.cerebras.ai/v1",
+                    api_key=u_cer,
+                    tier="User BYOK",
+                    priority=0,
+                )
+            )
+
+        u_cust_url = (user_providers.get("custom_base_url") or "").strip().rstrip("/")
+        u_cust_key = (user_providers.get("custom_api_key") or "").strip()
+        if u_cust_url and (u_cust_key or "localhost" in u_cust_url or "127.0.0.1" in u_cust_url):
+            u_cust_model = (user_providers.get("custom_model") or "auto").strip()
+            routes.append(
+                ProviderRoute(
+                    id="byok:custom",
+                    provider="custom_openai",
+                    label=f"My Key · Custom ({u_cust_model})",
+                    model=u_cust_model,
+                    kind="openai_compat",
+                    base_url=u_cust_url,
+                    api_key=u_cust_key or "local-key",
+                    tier="User BYOK",
+                    priority=0,
+                )
+            )
+
+        return routes
+
+    def has_any_configured_llm(self, user_providers: Optional[Dict[str, Any]] = None) -> bool:
+        if self._build_user_byok_routes(user_providers):
+            return True
+        return any(self._is_configured(r) for r in self.get_all_routes())
+
+    def _build_candidate_chain(
+        self,
+        preferred_route_id: Optional[str],
+        user_providers: Optional[Dict[str, Any]] = None,
+    ) -> List[ProviderRoute]:
+        byok_routes = self._build_user_byok_routes(user_providers)
+        env_configured = [r for r in self.get_all_routes() if self._is_configured(r)]
+        # Combine user BYOK routes alongside server .env routes (BYOK prioritized first in auto mode,
+        # falling back seamlessly to server .env routes if user key hits rate limits!)
+        combined = byok_routes + env_configured
+        if not combined:
+            return []
+
+        healthy = [r for r in combined if not self._is_in_cooldown(r.id)]
+        cooled = [r for r in combined if self._is_in_cooldown(r.id)]
         ordered = healthy + cooled
 
         if preferred_route_id and preferred_route_id != "auto":
@@ -266,6 +390,30 @@ class LLMFactory:
             return exact + others
 
         return ordered
+
+    def test_single_route(self, provider: str, api_key: str, model: str = "", base_url: str = "") -> Dict[str, Any]:
+        """Lightweight live connectivity check for a user-supplied BYOK key without persisting it."""
+        cleaned_key = api_key.strip()
+        if provider == "gemini":
+            client = genai.Client(api_key=cleaned_key)
+            client.models.embed_content(model="gemini-embedding-001", contents="FortiGate")
+            return {"ok": True, "provider": "gemini", "message": "Gemini API key verified!"}
+
+        url_map = {
+            "groq": "https://api.groq.com/openai/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
+            "cerebras": "https://api.cerebras.ai/v1",
+            "custom": base_url.strip().rstrip("/"),
+        }
+        target_base = url_map.get(provider, base_url.strip().rstrip("/"))
+        if not target_base:
+            raise ValueError("Missing base URL for custom OpenAI-compatible provider.")
+
+        headers = {"Authorization": f"Bearer {cleaned_key}"} if cleaned_key else {}
+        resp = requests.get(f"{target_base}/models", headers=headers, timeout=12)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:180]}")
+        return {"ok": True, "provider": provider, "message": f"{provider.upper()} key verified!"}
 
     def _stream_gemini(
         self,
@@ -351,14 +499,15 @@ class LLMFactory:
         prompt: str,
         preferred_route_id: Optional[str] = "auto",
         temperature: float = 0.15,
+        user_providers: Optional[Dict[str, Any]] = None,
     ) -> Generator[Tuple[str, Any], None, None]:
         """
         Yield tuples of:
           ("meta", {"route_id": ..., "provider": ..., "model": ..., "label": ..., "failover_chain": [...]})
           ("delta", "<text chunk>")
-        Automatically fails over across configured providers if an upstream hits 429/503/404.
+        Automatically fails over across both user BYOK keys and server .env providers.
         """
-        candidates = self._build_candidate_chain(preferred_route_id)
+        candidates = self._build_candidate_chain(preferred_route_id, user_providers=user_providers)
         if not candidates:
             raise RuntimeError("No LLM provider configured.")
 

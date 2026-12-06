@@ -334,8 +334,10 @@ class FortiGateRAGEngine:
             np.concatenate([self.primary_embedded_mask, self.extra_store.embedded_mask]),
         )
 
-    def _embed_query(self, query: str) -> Optional[np.ndarray]:
-        api_key = get_api_key()
+    def _embed_query(
+        self, query: str, user_gemini_key: Optional[str] = None
+    ) -> Optional[np.ndarray]:
+        api_key = (user_gemini_key or "").strip() or get_api_key()
         if not api_key:
             return None
         try:
@@ -360,6 +362,7 @@ class FortiGateRAGEngine:
         top_k: int = 8,
         chapter_id: Optional[int] = None,
         doc_ids: Optional[List[str]] = None,
+        user_gemini_key: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], str]:
         """Hybrid retrieval across the primary FortiGate book + active uploaded documents via RRF."""
         chunks = self.all_chunks
@@ -416,7 +419,7 @@ class FortiGateRAGEngine:
 
         all_vecs, all_mask = self._get_combined_vectors()
         if all_vecs is not None and all_mask is not None and len(all_vecs) == len(chunks) and bool(all_mask.any()):
-            q_vec = self._embed_query(query)
+            q_vec = self._embed_query(query, user_gemini_key=user_gemini_key)
             if q_vec is not None:
                 valid_vec_mask = candidate_mask & all_mask
                 if valid_vec_mask.any():
@@ -535,6 +538,23 @@ class FortiGateRAGEngine:
                 return f"{prev_users[-1]} {question}"
         return question
 
+    def _compose_system_instruction(
+        self,
+        custom_system_prompt: Optional[str] = None,
+        replace_system_prompt: bool = False,
+    ) -> str:
+        cleaned = (custom_system_prompt or "").strip()
+        if not cleaned:
+            return SYSTEM_INSTRUCTION
+        if replace_system_prompt:
+            return cleaned
+        return (
+            f"{SYSTEM_INSTRUCTION}\n\n"
+            f"### USER CUSTOM FORMAT & STYLE INSTRUCTIONS\n"
+            f"Follow the user's preferred response structure/format below while STRICTLY obeying the Source-of-Truth grounding & `[p. X]` citation rules above:\n"
+            f"{cleaned}"
+        )
+
     def stream_chat(
         self,
         question: str,
@@ -542,24 +562,29 @@ class FortiGateRAGEngine:
         chapter_id: Optional[int] = None,
         doc_ids: Optional[List[str]] = None,
         model_route: Optional[str] = "auto",
+        custom_system_prompt: Optional[str] = None,
+        replace_system_prompt: bool = False,
+        user_providers: Optional[Dict[str, Any]] = None,
         top_k: int = 8,
     ) -> Generator[str, None, None]:
         """Yield SSE events: retrieved sources -> active LLM route metadata -> streamed deltas -> done."""
         search_q = self._contextualize_search_query(question, history)
+        user_gemini_key = (user_providers or {}).get("gemini_api_key")
         retrieved, mode = self.retrieve(
             search_q,
             top_k=top_k,
             chapter_id=chapter_id,
             doc_ids=doc_ids,
+            user_gemini_key=user_gemini_key,
         )
 
         yield f"data: {json.dumps({'type': 'sources', 'retrieval_mode': mode, 'sources': retrieved}, ensure_ascii=False)}\n\n"
 
-        if not llm_factory.has_any_configured_llm():
+        if not llm_factory.has_any_configured_llm(user_providers=user_providers):
             msg = (
-                "يرجى إضافة مفتاح **LLM API** (مثل Google Gemini أو Groq أو OpenRouter أو FreeLLMAPI) من زر **LLM Factory** أعلى الصفحة لتفعيل الإجابات الذكية."
+                "يرجى إضافة مفتاح **LLM API** (شخصي أو من إعدادات السيرفر) من زر **LLM Factory** أعلى الصفحة لتفعيل الإجابات الذكية."
                 if _detect_dominant_language(question) == "Arabic"
-                else "Please configure at least one LLM provider (Gemini, FreeLLMAPI, Groq, OpenRouter, or Cerebras) in the **LLM Factory** modal to generate AI answers."
+                else "Please configure at least one LLM provider (your personal BYOK key or server env key) in **LLM Factory** to generate AI answers."
             )
             yield f"data: {json.dumps({'type': 'delta', 'text': msg}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
@@ -576,12 +601,17 @@ class FortiGateRAGEngine:
             return
 
         prompt = self._build_rag_prompt(question, retrieved, history)
+        effective_system = self._compose_system_instruction(
+            custom_system_prompt=custom_system_prompt,
+            replace_system_prompt=replace_system_prompt,
+        )
         try:
             for event_kind, payload in llm_factory.stream_with_failover(
-                system_instruction=SYSTEM_INSTRUCTION,
+                system_instruction=effective_system,
                 prompt=prompt,
                 preferred_route_id=model_route or "auto",
                 temperature=0.15,
+                user_providers=user_providers,
             ):
                 if event_kind == "meta":
                     yield f"data: {json.dumps({'type': 'model', **payload}, ensure_ascii=False)}\n\n"
