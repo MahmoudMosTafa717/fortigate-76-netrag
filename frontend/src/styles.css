@@ -14,10 +14,10 @@
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
 
-  --accent-crimson: #ee3124;
+  --accent-crimson: #d4261a;
   --accent-crimson-text: #ff6b60;
-  --accent-crimson-soft: rgba(238, 49, 36, 0.15);
-  --accent-crimson-border: rgba(238, 49, 36, 0.42);
+  --accent-crimson-soft: rgba(212, 38, 26, 0.16);
+  --accent-crimson-border: rgba(212, 38, 26, 0.45);
 
   --accent-emerald: #34d399;
   --accent-emerald-soft: rgba(16, 185, 129, 0.14);
