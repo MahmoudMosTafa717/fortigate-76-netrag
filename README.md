@@ -1,3 +1,14 @@
+---
+title: FortiGate 7.6 NetRAG
+emoji: 🛡️
+colorFrom: red
+colorTo: gray
+sdk: docker
+app_port: 8000
+pinned: true
+short_description: Bilingual Source-of-Truth Hybrid RAG for FortiGate 7.6
+---
+
 # FortiGate 7.6 NetRAG — Production Source-of-Truth Hybrid RAG Platform
 
 [![CI/CD — Test, Build & Container Verify](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)

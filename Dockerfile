@@ -26,9 +26,13 @@ COPY data/corpus_v1.json ./data/corpus_v1.json
 COPY data/embeddings_v1.npz ./data/embeddings_v1.npz
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-# Include the source PDF if present in build context (e.g. Git LFS / HF Spaces);
-# otherwise set SOURCE_PDF_URL env var to fetch it on startup for visual page previews.
-COPY FortiGate* ./
+# Include the source PDF if present in build context; if missing or a Git LFS pointer (and BUNDLE_PDF=1),
+# fetch the 61 MB PDF at cloud datacenter speed so live page/diagram previews work immediately.
+ARG BUNDLE_PDF=1
+COPY .gitattributes FortiGate* ./
+RUN if [ "$BUNDLE_PDF" = "1" ]; then \
+      python -c "import pathlib, urllib.request; p = pathlib.Path('FortiGate 7.6(1).pdf'); url = 'https://media.githubusercontent.com/media/MahmoudMosTafa717/fortigate-76-netrag/main/FortiGate%207.6(1).pdf'; (not p.exists() or p.stat().st_size < 4096) and urllib.request.urlretrieve(url, str(p)); print('PDF ready, bytes:', p.stat().st_size if p.exists() else 0)"; \
+    fi
 
 # Ensure writable data directories for page cache and user uploads
 RUN mkdir -p /app/data/uploads /app/data/page_cache && \

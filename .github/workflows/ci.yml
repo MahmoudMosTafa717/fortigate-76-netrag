@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build production Docker image
-        run: docker build -t fortigate-netrag:ci .
+        run: docker build --build-arg BUNDLE_PDF=0 -t fortigate-netrag:ci .
 
       - name: Boot container and verify /api/health
         run: |
