@@ -324,12 +324,37 @@ def build_or_load_corpus(force_rebuild: bool = False) -> Dict[str, Any]:
     return corpus
 
 
+def ensure_pdf_available_sync() -> bool:
+    """Download the PDF synchronously on-demand (e.g. first page image preview in serverless) if not cached yet."""
+    if is_real_pdf_binary(PDF_PATH):
+        return True
+    if not SOURCE_PDF_URL:
+        return False
+    tmp_path = PDF_PATH.with_suffix(".pdf.part")
+    try:
+        PDF_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with requests.get(SOURCE_PDF_URL, stream=True, timeout=(10, 120)) as resp:
+            resp.raise_for_status()
+            with tmp_path.open("wb") as fh:
+                for chunk in resp.iter_content(chunk_size=1024 * 512):
+                    if chunk:
+                        fh.write(chunk)
+        tmp_path.replace(PDF_PATH)
+        return is_real_pdf_binary(PDF_PATH)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        return False
+
+
 def render_page_png(page_num: int, dpi: int = 150) -> Path:
     """Render a 1-indexed PDF page to PNG on disk and return its path."""
     dpi = max(96, min(dpi, 240))
     out_path = PAGE_CACHE_DIR / f"page_{page_num:04d}_{dpi}.png"
     if out_path.exists() and out_path.stat().st_size > 0:
         return out_path
+
+    if not ensure_pdf_available_sync():
+        raise ValueError("Source PDF binary is not available.")
 
     doc = pymupdf.open(str(PDF_PATH))
     try:

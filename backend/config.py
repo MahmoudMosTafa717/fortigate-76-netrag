@@ -16,9 +16,29 @@ ENV_PATH = ROOT_DIR / ".env"
 if ENV_PATH.exists():
     load_dotenv(ENV_PATH, override=True)
 
+IS_SERVERLESS = bool(
+    os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+)
+
+DEFAULT_GITHUB_LFS_PDF_URL = (
+    "https://media.githubusercontent.com/media/MahmoudMosTafa717/fortigate-76-netrag/main/FortiGate%207.6(1).pdf"
+)
+
 PDF_FILENAME = "FortiGate 7.6(1).pdf"
-PDF_PATH = ROOT_DIR / PDF_FILENAME
-SOURCE_PDF_URL = os.environ.get("SOURCE_PDF_URL", "").strip()
+BUNDLED_PDF_PATH = ROOT_DIR / PDF_FILENAME
+SOURCE_PDF_URL = (
+    os.environ.get("SOURCE_PDF_URL", "").strip() or DEFAULT_GITHUB_LFS_PDF_URL
+)
+
+DATA_DIR = ROOT_DIR / "data"
+RUNTIME_DIR = Path("/tmp/netrag_runtime") if IS_SERVERLESS else DATA_DIR
+RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+
+PDF_PATH = (
+    BUNDLED_PDF_PATH
+    if (BUNDLED_PDF_PATH.exists() and BUNDLED_PDF_PATH.stat().st_size >= 4096)
+    else (RUNTIME_DIR / PDF_FILENAME if IS_SERVERLESS else BUNDLED_PDF_PATH)
+)
 
 
 def is_real_pdf_binary(path: Path = PDF_PATH) -> bool:
@@ -32,16 +52,17 @@ def is_real_pdf_binary(path: Path = PDF_PATH) -> bool:
     except OSError:
         return False
 
-DATA_DIR = ROOT_DIR / "data"
-UPLOADS_DIR = DATA_DIR / "uploads"
-PAGE_CACHE_DIR = DATA_DIR / "page_cache"
+
+UPLOADS_DIR = RUNTIME_DIR / "uploads"
+PAGE_CACHE_DIR = RUNTIME_DIR / "page_cache"
 CORPUS_CACHE_PATH = DATA_DIR / "corpus_v1.json"
 EMBEDDINGS_CACHE_PATH = DATA_DIR / "embeddings_v1.npz"
-EXTRA_DOCS_META_PATH = DATA_DIR / "extra_docs.json"
-EXTRA_EMBEDDINGS_PATH = DATA_DIR / "extra_embeddings.npz"
+EXTRA_DOCS_META_PATH = RUNTIME_DIR / "extra_docs.json"
+EXTRA_EMBEDDINGS_PATH = RUNTIME_DIR / "extra_embeddings.npz"
 FRONTEND_DIST_DIR = ROOT_DIR / "frontend" / "dist"
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+if not IS_SERVERLESS:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 PAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 

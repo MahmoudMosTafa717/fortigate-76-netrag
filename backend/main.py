@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from .config import (
     FRONTEND_DIST_DIR,
     PDF_PATH,
+    SOURCE_PDF_URL,
     get_api_key,
     is_real_pdf_binary,
     save_api_key,
@@ -22,7 +23,8 @@ from .rag_engine import PRIMARY_DOC_ID, SYSTEM_INSTRUCTION, rag_engine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    rag_engine.initialize()
+    if not rag_engine.corpus:
+        rag_engine.initialize()
     yield
 
 
@@ -32,9 +34,16 @@ app = FastAPI(
         "Production Source-of-Truth Hybrid RAG Engine over FortiGate Administration (FortiOS 7.6) "
         "with Multi-Document Support and Multi-LLM Failover Factory."
     ),
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def ensure_corpus_loaded_middleware(request, call_next):
+    if not rag_engine.corpus:
+        rag_engine.initialize()
+    return await call_next(request)
 
 app.add_middleware(
     CORSMiddleware,
@@ -265,18 +274,13 @@ def get_page_info(page_num: int):
     return {
         **page,
         "image_url": f"/api/pages/{page_num}/image",
-        "pdf_binary_available": is_real_pdf_binary(PDF_PATH),
+        "pdf_binary_available": bool(is_real_pdf_binary(PDF_PATH) or SOURCE_PDF_URL),
         "total_pages": rag_engine.corpus.get("total_pages", 820),
     }
 
 
 @app.get("/api/pages/{page_num}/image")
 def get_page_image(page_num: int, dpi: int = Query(default=150, ge=96, le=240)):
-    if not is_real_pdf_binary(PDF_PATH):
-        raise HTTPException(
-            status_code=404,
-            detail="Primary PDF binary not present in this container; switch to Text view.",
-        )
     try:
         png_path = render_page_png(page_num, dpi=dpi)
         return FileResponse(

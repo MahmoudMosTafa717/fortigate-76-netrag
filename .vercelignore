@@ -1,0 +1,11 @@
+.venv
+.git
+.env
+.env.*
+frontend/node_modules
+tests
+.pytest_cache
+.lighthouseci
+data/page_cache
+data/uploads
+FortiGate 7.6(1).pdf
