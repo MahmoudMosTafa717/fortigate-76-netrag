@@ -11,6 +11,7 @@ from .config import (
     FRONTEND_DIST_DIR,
     PDF_PATH,
     get_api_key,
+    is_real_pdf_binary,
     save_api_key,
     save_env_vars,
 )
@@ -242,7 +243,7 @@ def get_document_page_image(
 ):
     try:
         if doc_id == PRIMARY_DOC_ID:
-            if not PDF_PATH.exists():
+            if not is_real_pdf_binary(PDF_PATH):
                 raise HTTPException(status_code=404, detail="Primary PDF binary not available.")
             png_path = render_page_png(page_num, dpi=dpi)
         else:
@@ -264,14 +265,14 @@ def get_page_info(page_num: int):
     return {
         **page,
         "image_url": f"/api/pages/{page_num}/image",
-        "pdf_binary_available": PDF_PATH.exists(),
+        "pdf_binary_available": is_real_pdf_binary(PDF_PATH),
         "total_pages": rag_engine.corpus.get("total_pages", 820),
     }
 
 
 @app.get("/api/pages/{page_num}/image")
 def get_page_image(page_num: int, dpi: int = Query(default=150, ge=96, le=240)):
-    if not PDF_PATH.exists():
+    if not is_real_pdf_binary(PDF_PATH):
         raise HTTPException(
             status_code=404,
             detail="Primary PDF binary not present in this container; switch to Text view.",
@@ -289,7 +290,7 @@ def get_page_image(page_num: int, dpi: int = Query(default=150, ge=96, le=240)):
 
 @app.get("/api/pdf")
 def get_raw_pdf():
-    if not PDF_PATH.exists():
+    if not is_real_pdf_binary(PDF_PATH):
         raise HTTPException(status_code=404, detail="PDF file not found")
     return FileResponse(str(PDF_PATH), media_type="application/pdf", filename=PDF_PATH.name)
 

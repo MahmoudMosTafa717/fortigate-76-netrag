@@ -20,6 +20,18 @@ PDF_FILENAME = "FortiGate 7.6(1).pdf"
 PDF_PATH = ROOT_DIR / PDF_FILENAME
 SOURCE_PDF_URL = os.environ.get("SOURCE_PDF_URL", "").strip()
 
+
+def is_real_pdf_binary(path: Path = PDF_PATH) -> bool:
+    """Return True only if `path` exists and is an actual PDF binary (not a ~130-byte Git LFS pointer)."""
+    try:
+        if not path.exists() or not path.is_file() or path.stat().st_size < 4096:
+            return False
+        with path.open("rb") as fh:
+            header = fh.read(5)
+        return header == b"%PDF-"
+    except OSError:
+        return False
+
 DATA_DIR = ROOT_DIR / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
 PAGE_CACHE_DIR = DATA_DIR / "page_cache"

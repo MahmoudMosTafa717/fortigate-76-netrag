@@ -16,6 +16,7 @@ from .config import (
     get_api_key,
     get_chat_model,
     get_embedding_model,
+    is_real_pdf_binary,
 )
 from .doc_store import ExtraDocumentStore
 from .llm_factory import llm_factory
@@ -178,7 +179,7 @@ class FortiGateRAGEngine:
             "chunk_count": len(self.primary_chunks),
             "embedded_count": primary_done,
             "is_primary": True,
-            "pdf_binary_available": PDF_PATH.exists(),
+            "pdf_binary_available": is_real_pdf_binary(PDF_PATH),
         }
         extras = [
             {k: v for k, v in d.items() if k != "stored_path"}
@@ -207,7 +208,7 @@ class FortiGateRAGEngine:
         extra_chunks = len(self.extra_store.chunks)
         return {
             "pdf_loaded": bool(self.corpus),
-            "pdf_binary_available": PDF_PATH.exists(),
+            "pdf_binary_available": is_real_pdf_binary(PDF_PATH),
             "title": self.corpus.get("title", ""),
             "author": self.corpus.get("author", ""),
             "filename": self.corpus.get("filename", ""),

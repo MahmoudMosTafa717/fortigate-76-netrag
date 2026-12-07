@@ -14,6 +14,7 @@ from .config import (
     PDF_FILENAME,
     PDF_PATH,
     SOURCE_PDF_URL,
+    is_real_pdf_binary,
 )
 from .normalizer import clean_page_text
 
@@ -21,9 +22,9 @@ _pdf_download_started = False
 
 
 def ensure_pdf_available_async() -> None:
-    """If the 61 MB binary PDF is absent in a lightweight container, download from SOURCE_PDF_URL in background."""
+    """If the 61 MB binary PDF is absent or only a Git LFS pointer, download from SOURCE_PDF_URL in background."""
     global _pdf_download_started
-    if PDF_PATH.exists() or not SOURCE_PDF_URL or _pdf_download_started:
+    if is_real_pdf_binary(PDF_PATH) or not SOURCE_PDF_URL or _pdf_download_started:
         return
     _pdf_download_started = True
 
@@ -152,27 +153,28 @@ def _split_long_block(
 
 def build_or_load_corpus(force_rebuild: bool = False) -> Dict[str, Any]:
     """Load the pre-baked FortiGate 7.6 corpus immediately, or parse the PDF if uncached."""
+    has_binary = is_real_pdf_binary(PDF_PATH)
+
     if not force_rebuild and CORPUS_CACHE_PATH.exists():
         try:
             cached = json.loads(CORPUS_CACHE_PATH.read_text(encoding="utf-8"))
             if cached.get("chunks"):
-                # If PDF is present and matches signature, or if running in lightweight cloud deploy
-                # where only the 5.47 MB pre-baked index was shipped, return cached corpus immediately!
-                if not PDF_PATH.exists():
+                # If PDF binary isn't checked out (e.g. Git LFS pointer in CI or lightweight container),
+                # use the committed 5.47 MB pre-baked corpus immediately!
+                if not has_binary:
                     ensure_pdf_available_async()
                     return cached
                 pdf_stat = PDF_PATH.stat()
                 signature = f"{PDF_FILENAME}:{pdf_stat.st_size}:{int(pdf_stat.st_mtime)}"
-                # Accept pre-baked corpus even if git checkout changed PDF mtime, as long as file size matches
                 cached_sig = str(cached.get("signature", ""))
                 if cached_sig == signature or cached_sig.startswith(f"{PDF_FILENAME}:{pdf_stat.st_size}:"):
                     return cached
         except Exception:
             pass
 
-    if not PDF_PATH.exists():
+    if not has_binary:
         raise FileNotFoundError(
-            f"Neither pre-baked corpus ({CORPUS_CACHE_PATH}) nor source PDF ({PDF_PATH}) found."
+            f"Neither pre-baked corpus ({CORPUS_CACHE_PATH}) nor valid PDF binary ({PDF_PATH}) found."
         )
 
     pdf_stat = PDF_PATH.stat()
